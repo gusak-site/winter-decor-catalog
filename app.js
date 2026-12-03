@@ -1,45 +1,85 @@
 (() => {
   "use strict";
-  const models = window.CATALOG || [];
+  const regular = window.CATALOG || [];
+  const large = window.LARGE_FIGURES || [];
+  const roots = [...regular, ...large];
+  const variantsOf = root => root.variants?.length ? root.variants : [root];
+  const products = roots.flatMap(variantsOf);
+  const parentOf = id => roots.find(root => variantsOf(root).some(v => v.id === id));
+  const productById = id => products.find(p => p.id === id);
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
-  const categories = ["Все украшения", "На ёлку", "Гирлянды", "Упаковка", "Ёлочки", "Фигурки", "Миниатюры", "Свет и декор"];
+  const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const money = n => new Intl.NumberFormat("ru-RU").format(n) + " ₽";
   const materials = { classic: "Классический пластик", silk: "Silk · шёлковый блеск", compare: "Сравнить оба материала" };
-  const esc = value => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  let selected = {};
+  const categories = ["Все украшения", "На ёлку", "Упаковка", "Ёлочки", "Фигурки", "Миниатюры", "Свет и декор"];
+  let selected = {}, category = categories[0], search = "", onlySelected = false;
+  let currentRoot = null, currentProduct = null, currentMaterial = "compare";
+
   try {
     const stored = JSON.parse(localStorage.getItem("winter-selection-v1") || "{}");
-    for (const m of models) {
-      const item = stored?.[m.id];
-      if (item && Object.hasOwn(materials, item.material)) selected[m.id] = { quantity: Math.max(1, Math.min(99, Math.floor(Number(item.quantity) || 1))), material: item.material };
+    for (const p of products) {
+      const item = stored?.[p.id];
+      if (item && Object.hasOwn(materials, item.material)) selected[p.id] = {
+        quantity: Math.max(1, Math.min(99, Math.floor(Number(item.quantity) || 1))),
+        material: item.material
+      };
     }
-  } catch { /* Storage is optional; the catalogue works without it. */ }
-  let category = categories[0], search = "", onlySelected = false, currentModel = null, currentMaterial = "compare";
-  const money = n => new Intl.NumberFormat("ru-RU").format(n) + " ₽";
-  const priceLines = m => `<span>Классический <b>от ${money(m.prices.classic)}</b></span><span>Silk · блеск <b>от ${money(m.prices.silk)}</b></span>`;
-  const card = m => `<article class="card">
-    <div class="card-media"><button data-product="${m.id}" aria-label="Рассмотреть: ${esc(m.title)}"><img src="${m.thumbnail || m.images[0]}" alt="${esc(m.title)}" loading="lazy" decoding="async" width="600" height="600"></button><span class="product-tag">${esc(m.tag || m.category)}</span><button class="save" data-save="${m.id}" aria-label="${selected[m.id] ? "Убрать из подборки" : "Добавить в подборку"}: ${esc(m.title)}" aria-pressed="${!!selected[m.id]}">${selected[m.id] ? "♥" : "♡"}</button></div>
-    <div class="card-kicker"><span>${esc(m.category)}</span><span>${esc(m.code)}</span></div>
-    <h3><button data-product="${m.id}">${esc(m.title)}</button></h3><p class="card-description">${esc(m.description)}</p><p class="card-unit">${esc(m.unit)}</p><div class="card-prices">${priceLines(m)}</div><div class="card-bottom"><span class="card-price">${esc(m.size || "Цвет на выбор")}</span><button class="card-more" data-product="${m.id}">Подробнее ↗</button></div></article>`;
-  function renderGrid() {
-    const visible = models.filter(m => (category === categories[0] || m.category === category) && (!onlySelected || selected[m.id]) && `${m.title} ${m.description} ${m.category}`.toLocaleLowerCase("ru").includes(search));
-    $("#grid").innerHTML = visible.length ? visible.map(card).join("") : '<p class="empty">Ничего не найдено. Попробуйте другую категорию или название.</p>';
-    $("#result-count").textContent = `В коллекции: ${visible.length} из ${models.length}`;
+  } catch { /* The catalogue also works with storage disabled. */ }
+
+  const chosen = root => variantsOf(root).some(v => selected[v.id]);
+  function priceLines(p) {
+    if (p.quoteOnly) return '<span class="individual-price">Индивидуальный расчёт</span>';
+    return `<span>Классический <b>от ${money(p.prices.classic)}</b></span><span>Silk · блеск <b>от ${money(p.prices.silk)}</b></span>`;
   }
+  function card(root) {
+    const isLarge = !!root.quoteOnly;
+    const multiple = variantsOf(root).length > 1;
+    return `<article class="card${isLarge ? " large-card" : ""}" data-card-id="${root.id}">
+      <div class="card-media"><button data-product="${root.id}" aria-label="Рассмотреть: ${esc(root.title)}"><img src="${root.thumbnail || root.images[0]}" alt="${esc(root.title)}" loading="lazy" decoding="async" width="600" height="${isLarge ? 780 : 600}"></button>
+      <span class="product-tag">${esc(root.tag || (multiple ? "Несколько вариантов" : root.category))}</span>
+      <button class="save" data-save="${root.id}" aria-label="${chosen(root) ? "Убрать из подборки" : "Добавить в подборку"}: ${esc(root.title)}" aria-pressed="${chosen(root)}">${chosen(root) ? "♥" : "♡"}</button></div>
+      <div class="card-kicker"><span>${esc(root.category)}</span><span>${esc(root.code)}</span></div>
+      <h3><button data-product="${root.id}">${esc(root.title)}</button></h3>
+      <p class="card-description">${esc(root.description)}</p>
+      <p class="card-unit">${esc(root.unit)}${multiple ? '<small>Размеры, узоры и комплекты — внутри карточки</small>' : ""}</p>
+      <div class="card-prices">${priceLines(root)}</div>
+      <div class="card-bottom"><span class="card-price">${esc(root.size || "Цвет на выбор")}</span><button class="card-more" data-product="${root.id}">${isLarge ? "Обсудить ↗" : "Подробнее ↗"}</button></div>
+    </article>`;
+  }
+  function renderGrid() {
+    const visible = regular.filter(root => {
+      const variantText = variantsOf(root).map(v => `${v.title} ${v.size} ${v.unit} ${v.optionLabel}`).join(" ");
+      return (category === categories[0] || root.category === category)
+        && (!onlySelected || chosen(root))
+        && `${root.title} ${root.description} ${root.category} ${variantText}`.toLocaleLowerCase("ru").includes(search);
+    });
+    $("#grid").innerHTML = visible.length ? visible.map(card).join("") : '<p class="empty">Ничего не найдено. Попробуйте другую категорию или название.</p>';
+    $("#result-count").textContent = `В коллекции: ${visible.length} из ${regular.length} дизайнов`;
+  }
+  function renderLarge() { $("#large-grid").innerHTML = large.map(card).join(""); }
   function persist() {
     try { localStorage.setItem("winter-selection-v1", JSON.stringify(selected)); } catch {}
     $$("[data-count]").forEach(el => { el.textContent = Object.keys(selected).length; });
     $("#selection-bar").hidden = !Object.keys(selected).length;
   }
+  function refreshCards() { renderGrid(); renderLarge(); }
   function toggle(id) {
-    if (selected[id]) delete selected[id]; else selected[id] = { quantity: 1, material: "compare" };
-    persist(); renderGrid();
+    const root = parentOf(id);
+    if (!root) return;
+    if (chosen(root)) variantsOf(root).forEach(v => { delete selected[v.id]; });
+    else selected[variantsOf(root)[0].id] = { quantity: 1, material: "compare" };
+    persist(); refreshCards();
   }
-  $("#filters").innerHTML = categories.map((c, i) => `<button data-category="${esc(c)}" class="${i === 0 ? "active" : ""}" aria-pressed="${i === 0}" aria-label="${esc(c)}">${esc(c)} <small>${i === 0 ? models.length : models.filter(m => m.category === c).length}</small></button>`).join("");
+
+  $("#filters").innerHTML = categories.map((name, i) => `<button data-category="${esc(name)}" class="${i === 0 ? "active" : ""}" aria-pressed="${i === 0}" aria-label="${esc(name)}">${esc(name)} <small>${i === 0 ? regular.length : regular.filter(m => m.category === name).length}</small></button>`).join("");
   $("#filters").addEventListener("click", e => {
-    const button = e.target.closest("[data-category]"); if (!button) return;
+    const button = e.target.closest("[data-category]");
+    if (!button) return;
     category = button.dataset.category;
-    $$("[data-category]").forEach(b => { b.classList.toggle("active", b === button); b.setAttribute("aria-pressed", b === button); });
+    $$("[data-category]").forEach(b => {
+      b.classList.toggle("active", b === button); b.setAttribute("aria-pressed", b === button);
+    });
     renderGrid();
   });
   $("#search").addEventListener("input", e => { search = e.target.value.trim().toLocaleLowerCase("ru"); renderGrid(); });
@@ -49,78 +89,125 @@
     e.currentTarget.textContent = onlySelected ? "♥ Показываем выбранное" : "♡ Только выбранное";
     renderGrid();
   });
-  function openProduct(id) {
-    const m = models.find(m => m.id === id); if (!m) return;
-    currentModel = m; currentMaterial = selected[id]?.material || "compare";
-    $("#product-content").innerHTML = `<div class="product-layout"><div class="product-gallery"><a href="${m.images[0]}" target="_blank" rel="noopener noreferrer" id="large-image-link" aria-label="Открыть фотографию в полном размере"><img class="product-main-image" id="product-main" src="${m.images[0]}" alt="${esc(m.title)}"></a><div class="thumbnails" role="group" aria-label="Фотографии">${m.images.map((image, i) => `<button data-image="${image}" class="${i === 0 ? "active" : ""}" aria-label="Фото ${i + 1}" aria-pressed="${i === 0}"><img src="${image}" alt="" loading="lazy"></button>`).join("")}</div></div><div class="product-info"><p class="eyebrow">${esc(m.category)} / № ${String(models.indexOf(m) + 1).padStart(2, "0")}</p><h2>${esc(m.title)}</h2><p>${esc(m.description)}</p><p class="product-unit"><b>${esc(m.unit)}</b>${m.size ? " · " + esc(m.size) : ""}</p><div class="material-choice" role="group" aria-label="Предпочтительный материал">${Object.entries(materials).map(([key, title]) => `<button data-material="${key}" class="${key === currentMaterial ? "active" : ""}" aria-pressed="${key === currentMaterial}"><span>${esc(title)}</span><span>${key === "compare" ? "Оба варианта" : "от " + money(m.prices[key])}</span></button>`).join("")}</div><button id="add-from-product" class="button primary">${selected[id] ? "Обновить выбор" : "Добавить в подборку"} ♡</button><p class="price-note">Цена «от» — за указанную комплектацию. Другой размер и дополнительные детали рассчитаем отдельно.${m.priceNote ? " " + esc(m.priceNote) : ""}</p>${m.safety ? `<p class="price-note">${esc(m.safety)}</p>` : ""}</div></div>`;
-    $(".product-info .eyebrow").textContent = `${m.category} / ${m.code}`;
-    $("#product-dialog").showModal();
+
+  function renderProduct() {
+    const p = currentProduct, group = currentRoot;
+    if (!p || !group) return;
+    const variants = variantsOf(group);
+    $("#product-content").innerHTML = `<div class="product-layout"><div class="product-gallery">
+      <a href="${p.images[0]}" target="_blank" rel="noopener noreferrer" id="large-image-link" aria-label="Открыть фотографию в полном размере"><img class="product-main-image" id="product-main" src="${p.images[0]}" alt="${esc(p.title)}"></a>
+      <div class="thumbnails" role="group" aria-label="Фотографии">${p.images.map((image, i) => `<button data-image="${image}" class="${i === 0 ? "active" : ""}" aria-label="Фото ${i + 1}" aria-pressed="${i === 0}"><img src="${image}" alt="" loading="lazy"></button>`).join("")}</div></div>
+      <div class="product-info"><p class="eyebrow">${esc(group.category)} / ${esc(p.code)}</p><h2>${esc(group.title)}</h2><p>${esc(p.description)}</p>
+      ${variants.length > 1 ? `<label class="variant-label" for="product-variant">Выберите размер, узор или комплект</label><select id="product-variant" class="variant-select">${variants.map(v => `<option value="${v.id}" ${v.id === p.id ? "selected" : ""}>${esc(v.optionLabel || v.title)}</option>`).join("")}</select>` : ""}
+      <p class="product-unit"><b>${esc(p.unit)}</b>${p.size ? " · " + esc(p.size) : ""}</p>
+      ${p.quoteOnly ? '<div class="large-quote"><b>Индивидуальный расчёт</b><p>Обсудим высоту, цвета, оформление и срок изготовления.</p></div>' : `<div class="material-choice" role="group" aria-label="Предпочтительный материал">${Object.entries(materials).map(([key, title]) => `<button data-material="${key}" class="${key === currentMaterial ? "active" : ""}" aria-pressed="${key === currentMaterial}"><span>${esc(title)}</span><span>${key === "compare" ? "Оба варианта" : "от " + money(p.prices[key])}</span></button>`).join("")}</div>`}
+      <button id="add-from-product" class="button primary">${selected[p.id] ? "Обновить выбор" : p.quoteOnly ? "Добавить в запрос" : "Добавить в подборку"} ♡</button>
+      <p class="price-note">${p.quoteOnly ? "" : "Цена «от» — за указанную комплектацию. Другой размер и дополнительные детали рассчитаем отдельно. "}${esc(p.priceNote || "")}</p>
+      ${p.safety ? `<p class="price-note">${esc(p.safety)}</p>` : ""}</div></div>`;
   }
+  function openProduct(id) {
+    currentRoot = parentOf(id);
+    if (!currentRoot) return;
+    const variants = variantsOf(currentRoot);
+    currentProduct = variants.find(v => selected[v.id]) || variants[0];
+    currentMaterial = selected[currentProduct.id]?.material || "compare";
+    renderProduct(); $("#product-dialog").showModal();
+  }
+  document.addEventListener("change", e => {
+    if (e.target.id !== "product-variant") return;
+    currentProduct = variantsOf(currentRoot).find(v => v.id === e.target.value);
+    currentMaterial = selected[currentProduct.id]?.material || currentMaterial;
+    renderProduct();
+    $("#product-variant")?.focus();
+  });
   document.addEventListener("click", e => {
     const product = e.target.closest("[data-product]"); if (product) openProduct(product.dataset.product);
     const save = e.target.closest("[data-save]"); if (save) toggle(save.dataset.save);
     const image = e.target.closest("[data-image]");
-    if (image) { $("#product-main").src = image.dataset.image; $("#large-image-link").href = image.dataset.image; $$("[data-image]").forEach(b => { b.classList.toggle("active", b === image); b.setAttribute("aria-pressed", b === image); }); }
+    if (image) {
+      $("#product-main").src = image.dataset.image; $("#large-image-link").href = image.dataset.image;
+      $$("[data-image]").forEach(b => { b.classList.toggle("active", b === image); b.setAttribute("aria-pressed", b === image); });
+    }
     const material = e.target.closest("[data-material]");
-    if (material) { currentMaterial = material.dataset.material; $$("[data-material]").forEach(b => { b.classList.toggle("active", b === material); b.setAttribute("aria-pressed", b === material); }); }
-    if (e.target.closest("#add-from-product") && currentModel) {
-      selected[currentModel.id] = { quantity: selected[currentModel.id]?.quantity || 1, material: currentMaterial };
-      persist(); renderGrid(); $("#product-dialog").close();
+    if (material) {
+      currentMaterial = material.dataset.material;
+      $$("[data-material]").forEach(b => { b.classList.toggle("active", b === material); b.setAttribute("aria-pressed", b === material); });
+    }
+    if (e.target.closest("#add-from-product") && currentProduct) {
+      selected[currentProduct.id] = { quantity: selected[currentProduct.id]?.quantity || 1, material: currentMaterial };
+      persist(); refreshCards(); $("#product-dialog").close();
     }
     if (e.target.closest("[data-open-selection]")) { renderSelection(); $("#selection-dialog").showModal(); }
   });
+
   function renderSelection() {
-    const items = models.filter(m => selected[m.id]);
-    $("#selection-items").innerHTML = items.length ? items.map(m => {
-      const item = selected[m.id];
-      return `<div class="selection-row"><img src="${m.images[0]}" alt="${esc(m.title)}"><div class="selection-row-main"><h3>${esc(m.title)}</h3><p class="selection-unit">${esc(m.unit)}</p><div class="row-controls"><select data-item-material="${m.id}" aria-label="Материал: ${esc(m.title)}">${Object.entries(materials).map(([key, value]) => `<option value="${key}" ${item.material === key ? "selected" : ""}>${esc(value)}</option>`).join("")}</select><label><input data-quantity="${m.id}" type="number" min="1" max="99" inputmode="numeric" value="${item.quantity}" aria-label="Количество единиц или наборов: ${esc(m.title)}"> ×</label></div><p class="row-price" data-row-price="${m.id}"></p></div><button class="remove" data-remove="${m.id}" aria-label="Убрать: ${esc(m.title)}">×</button></div>`;
+    const items = products.filter(p => selected[p.id]);
+    $("#selection-items").innerHTML = items.length ? items.map(p => {
+      const item = selected[p.id], parent = parentOf(p.id);
+      return `<div class="selection-row"><img src="${p.thumbnail || p.images[0]}" alt="${esc(p.title)}"><div class="selection-row-main">
+        <h3>${esc(p.title)}</h3><p class="selection-unit">${esc(p.unit)}${p.size ? " · " + esc(p.size) : ""}${variantsOf(parent).length > 1 ? "<br>" + esc(p.optionLabel || "") : ""}</p>
+        <div class="row-controls">${p.quoteOnly ? '<span>Оформление обсудим лично</span>' : `<select data-item-material="${p.id}" aria-label="Материал: ${esc(p.title)}">${Object.entries(materials).map(([key, value]) => `<option value="${key}" ${item.material === key ? "selected" : ""}>${esc(value)}</option>`).join("")}</select>`}
+        <label><input data-quantity="${p.id}" type="number" min="1" max="99" inputmode="numeric" value="${item.quantity}" aria-label="Количество: ${esc(p.title)}"> ×</label></div>
+        <p class="row-price" data-row-price="${p.id}"></p></div><button class="remove" data-remove="${p.id}" aria-label="Убрать: ${esc(p.title)}">×</button></div>`;
     }).join("") : '<p class="empty">Здесь будут ваши любимые украшения.<br>Добавьте их сердечком в коллекции.</p>';
     $("#send-actions").hidden = !items.length;
     $("#copy-status").textContent = "";
     updateMessage();
   }
+  function totals() {
+    let low = 0, high = 0, custom = 0, priced = 0;
+    for (const p of products.filter(p => selected[p.id])) {
+      const item = selected[p.id];
+      if (p.quoteOnly) { custom++; continue; }
+      priced++;
+      low += p.prices[item.material === "compare" ? "classic" : item.material] * item.quantity;
+      high += p.prices[item.material === "compare" ? "silk" : item.material] * item.quantity;
+    }
+    return { low, high, custom, priced };
+  }
   function message() {
-    const lines = ["Здравствуйте! Хочу заказать украшения из новогодней коллекции:", ""];
-    models.filter(m => selected[m.id]).forEach((m, i) => {
-      const item = selected[m.id];
-      const code = m.code;
-      const prices = item.material === "compare" ? `Классический: от ${money(m.prices.classic * item.quantity)}, Silk: от ${money(m.prices.silk * item.quantity)}` : `Предварительно: от ${money(m.prices[item.material] * item.quantity)}`;
-      lines.push(`${i + 1}. № ${code} · ${m.title}`, `${m.unit}${m.size ? " · " + m.size : ""} × ${item.quantity}`, `Материал: ${materials[item.material]}`, prices, "");
+    const lines = ["Здравствуйте! Хочу обсудить заказ из новогодней коллекции:", ""];
+    products.filter(p => selected[p.id]).forEach((p, i) => {
+      const item = selected[p.id];
+      lines.push(`${i + 1}. ${p.code} · ${p.title}`, `${p.unit}${p.size ? " · " + p.size : ""} × ${item.quantity}`);
+      if (p.quoteOnly) lines.push("Стоимость: индивидуальный расчёт.");
+      else {
+        lines.push(`Материал: ${materials[item.material]}`);
+        lines.push(item.material === "compare" ? `Классический: от ${money(p.prices.classic * item.quantity)}, Silk: от ${money(p.prices.silk * item.quantity)}` : `Предварительно: от ${money(p.prices[item.material] * item.quantity)}`);
+      }
+      lines.push("");
     });
     const note = $("#order-note").value.trim();
     if (note) lines.push("Пожелания: " + note, "");
-    const items = models.filter(m => selected[m.id]);
-    if (items.every(m => selected[m.id].material !== "compare")) {
-      const total = items.reduce((sum,m) => sum + m.prices[selected[m.id].material] * selected[m.id].quantity,0);
-      lines.push(`Предварительный итог: от ${money(total)}`, "");
-    }
+    const t = totals();
+    if (t.priced) lines.push(`По позициям с ценами: от ${money(t.low)}${t.low !== t.high ? " — " + money(t.high) : ""}`, "");
+    if (t.custom) lines.push("Ростовые фигуры прошу рассчитать отдельно.", "");
     lines.push("Подтвердите, пожалуйста, итоговую стоимость, цвета и срок изготовления.");
     return lines.join("\n");
   }
   function updateMessage() {
     $("#send-whatsapp").href = "https://wa.me/79388780108?text=" + encodeURIComponent(message());
-    let totalClassic = 0, totalSilk = 0, hasCompare = false;
-    for (const m of models.filter(m => selected[m.id])) {
-      const item = selected[m.id];
-      const c = m.prices[item.material === "compare" ? "classic" : item.material] * item.quantity;
-      const s = m.prices[item.material === "compare" ? "silk" : item.material] * item.quantity;
-      totalClassic += c; totalSilk += s; hasCompare ||= item.material === "compare";
-      const el = $(`[data-row-price="${m.id}"]`);
-      if (el) el.textContent = item.material === "compare" ? `Классический: от ${money(c)} · Silk: от ${money(s)}` : `От ${money(c)} за ${item.quantity} × ${m.unit.toLocaleLowerCase("ru")}`;
+    for (const p of products.filter(p => selected[p.id])) {
+      const el = $(`[data-row-price="${p.id}"]`); if (!el) continue;
+      if (p.quoteOnly) { el.textContent = "Индивидуальный расчёт"; continue; }
+      const item = selected[p.id];
+      el.textContent = item.material === "compare" ? `Классический: от ${money(p.prices.classic * item.quantity)} · Silk: от ${money(p.prices.silk * item.quantity)}` : `От ${money(p.prices[item.material] * item.quantity)} за выбранное количество`;
     }
-    $("#selection-total").innerHTML = hasCompare ? `<span>Предварительный итог</span><b>от ${money(totalClassic)} — ${money(totalSilk)}</b><small>Диапазон зависит от материала у позиций «Сравнить оба».</small>` : `<span>Предварительный итог</span><b>от ${money(totalClassic)}</b>`;
+    const t = totals();
+    $("#selection-total").innerHTML = t.priced ? `<span>Предварительный итог по позициям с ценами</span><b>от ${money(t.low)}${t.low !== t.high ? " — " + money(t.high) : ""}</b>${t.custom ? '<small>Плюс ростовые фигуры — индивидуальный расчёт, в эту сумму не включены.</small>' : t.low !== t.high ? '<small>Диапазон зависит от материала у позиций «Сравнить оба».</small>' : ""}` : '<span>Ростовые фигуры</span><b>Индивидуальный расчёт</b><small>Согласуем высоту, оформление и количество.</small>';
   }
   $("#selection-items").addEventListener("change", e => {
-    if (e.target.dataset.itemMaterial && selected[e.target.dataset.itemMaterial]) selected[e.target.dataset.itemMaterial].material = Object.hasOwn(materials, e.target.value) ? e.target.value : "compare";
-    if (e.target.dataset.quantity && selected[e.target.dataset.quantity]) {
-      const quantity = Math.min(99, Math.max(1, Math.floor(Number(e.target.value) || 1)));
-      selected[e.target.dataset.quantity].quantity = quantity; e.target.value = quantity;
+    const materialId = e.target.dataset.itemMaterial, quantityId = e.target.dataset.quantity;
+    if (materialId && selected[materialId]) selected[materialId].material = Object.hasOwn(materials, e.target.value) ? e.target.value : "compare";
+    if (quantityId && selected[quantityId]) {
+      const n = Math.min(99, Math.max(1, Math.floor(Number(e.target.value) || 1)));
+      selected[quantityId].quantity = n; e.target.value = n;
     }
     persist(); updateMessage();
   });
   $("#selection-items").addEventListener("click", e => {
     const remove = e.target.closest("[data-remove]"); if (!remove) return;
-    delete selected[remove.dataset.remove]; persist(); renderGrid(); renderSelection();
+    delete selected[remove.dataset.remove]; persist(); refreshCards(); renderSelection();
   });
   $("#order-note").addEventListener("input", updateMessage);
   $("#copy-selection").addEventListener("click", async () => {
@@ -142,5 +229,7 @@
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
     });
   });
-  persist(); renderGrid();
+  const stats = window.CATALOG_STATS;
+  if (stats) $(".collection-stats").textContent = `${stats.designs} разных дизайнов · ${stats.tree} на ёлку · ${stats.large} ростовые фигуры`;
+  persist(); refreshCards();
 })();
